@@ -1,0 +1,100 @@
+name: Check and package Call It On
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: [v0.1.0]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish when the selected revision matches the v0.1.0 tag
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-2022
+            asset: call-it-on-v0.1.0-windows-x86_64.zip
+          - platform: linux
+            runner: ubuntu-24.04
+            asset: call-it-on-v0.1.0-linux-x86_64.tar.gz
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install pinned Godot
+        id: godot
+        run: python build/ci_godot.py
+
+      - name: Run headless tests
+        shell: bash
+        env:
+          GODOT: ${{ steps.godot.outputs.editor }}
+        run: |
+          "$GODOT" --headless --path . --editor --import
+          "$GODOT" --headless --path . --script res://tests/model_test.gd
+          "$GODOT" --headless --path . --script res://tests/ui_test.gd
+
+      - name: Export, package, and launch the archived game
+        shell: bash
+        env:
+          GODOT: ${{ steps.godot.outputs.editor }}
+          TEMPLATES: ${{ steps.godot.outputs.templates }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          python build/package_release.py --godot "$GODOT" --templates "$TEMPLATES" \
+            --platform "$PLATFORM" --output-dir dist --smoke
+
+      - name: Upload validated archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.platform }}-archive
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.ref == 'refs/tags/v0.1.0' || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: call-it-on-v0.1.0-release
+    steps:
+      - name: Download validated archives
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish v0.1.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: v0.1.0
+        run: |
+          tag_commit=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+          if [[ "$tag_commit" != "$GITHUB_SHA" ]]; then
+            echo "Select the revision tagged $RELEASE_TAG before publishing."
+            exit 1
+          fi
+          windows=call-it-on-v0.1.0-windows-x86_64.zip
+          linux=call-it-on-v0.1.0-linux-x86_64.tar.gz
+          if published_assets=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name'); then
+            grep -Fxq "$windows" <<< "$published_assets"
+            grep -Fxq "$linux" <<< "$published_assets"
+            exit 0
+          fi
+          gh release create "$RELEASE_TAG" "dist/$windows" "dist/$linux" --verify-tag \
+            --title "Call It On $RELEASE_TAG" \
+            --notes "Play a head-to-head surf heat as a surfer or judge. Download the Windows or Linux x86-64 archive and follow the included README."
