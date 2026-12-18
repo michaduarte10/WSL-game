@@ -16,7 +16,7 @@ import zipfile
 
 
 GODOT_VERSION = "4.4.1.stable"
-RELEASE_VERSION = "v0.1.0"
+RELEASE_VERSION = "v0.2.0"
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -31,6 +31,7 @@ class Target:
 TARGETS = {
     "windows": Target("Windows x64", "windows_release_x86_64.exe", "CallItOn.exe", "zip"),
     "linux": Target("Linux x86_64", "linux_release.x86_64", "CallItOn.x86_64", "tar.gz"),
+    "macos": Target("macOS Universal", "macos.zip", "Call It On.app", "zip"),
 }
 
 
@@ -82,7 +83,14 @@ def run_checked(command, *, cwd, timeout):
 
 
 def package_members(executable, pack):
-    members = [(executable.name, executable, 0o755), (pack.name, pack, 0o644)]
+    if executable.is_dir():
+        members = []
+        for path in executable.rglob("*"):
+            if path.is_file():
+                mode = 0o755 if path.stat().st_mode & 0o111 else 0o644
+                members.append((path.relative_to(executable.parent).as_posix(), path, mode))
+    else:
+        members = [(executable.name, executable, 0o755), (pack.name, pack, 0o644)]
     for name in ["README.md", "THIRD_PARTY.md"]:
         path = PROJECT_ROOT / name
         if not path.is_file():
@@ -122,6 +130,14 @@ def write_tar_gz(path, members):
 
 def smoke_archive(archive, target, extracted):
     extracted.mkdir()
+    if target == TARGETS["macos"]:
+        subprocess.run(["ditto", "-x", "-k", archive, extracted], check=True)
+        app = extracted / target.executable
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+        binary = app / "Contents" / "MacOS" / app.stem
+        subprocess.run(["lipo", binary, "-verify_arch", "arm64", "x86_64"], check=True)
+        run_checked([str(binary), "--headless", "--quit-after", "8"], cwd=extracted, timeout=45)
+        return
     if target.archive_suffix == "zip":
         with zipfile.ZipFile(archive) as release:
             release.extractall(extracted)
@@ -141,12 +157,21 @@ def main():
     parser.add_argument("--godot", type=Path, required=True, help="Path to the pinned Godot editor binary.")
     parser.add_argument("--templates", type=Path, required=True, help="Official .tpz bundle or its extracted templates directory.")
     parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "build" / "dist")
-    parser.add_argument("--platform", choices=[*TARGETS, "both"], default="both")
-    parser.add_argument("--smoke", action="store_true", help="Extract and launch one archive headlessly on its native x64 host.")
+    parser.add_argument("--platform", choices=[*TARGETS, "both", "all"], default="both",
+                        help="Default 'both' builds Windows and Linux. Use 'all' on a Mac for all three.")
+    parser.add_argument("--smoke", action="store_true", help="Extract and launch one archive headlessly on its native host.")
     args = parser.parse_args()
-    selected = TARGETS if args.platform == "both" else {args.platform: TARGETS[args.platform]}
-    if args.smoke and (args.platform != platform.system().lower() or platform.machine().lower() not in {"x86_64", "amd64"}):
-        parser.error("--smoke requires the matching native x64 host and a single platform.")
+    host = "macos" if platform.system() == "Darwin" else platform.system().lower()
+    if args.platform in {"macos", "all"} and host != "macos":
+        parser.error("Build the ad hoc signed macOS application on a Mac.")
+    if args.platform == "both":
+        selected = {key: TARGETS[key] for key in ("windows", "linux")}
+    elif args.platform == "all":
+        selected = TARGETS
+    else:
+        selected = {args.platform: TARGETS[args.platform]}
+    if args.smoke and (args.platform != host or (host != "macos" and platform.machine().lower() not in {"x86_64", "amd64"})):
+        parser.error("--smoke requires the matching native host and a single platform.")
 
     godot = args.godot.resolve(strict=True)
     version = subprocess.check_output([str(godot), "--version"], encoding="utf-8", timeout=30)
@@ -171,13 +196,17 @@ def main():
             exported.mkdir()
             executable = exported / target.executable
             run_checked([*base, "--export-release", target.preset, str(executable)], cwd=project, timeout=180)
-            pack = executable.with_suffix(".pck")
+            if key == "macos":
+                pack = executable / "Contents" / "Resources" / (executable.stem + ".pck")
+            else:
+                pack = executable.with_suffix(".pck")
             with pack.open("rb") as data:
                 if data.read(4) != b"GDPC":
                     raise ValueError(f"Invalid Godot data pack {pack}.")
-            archive = scratch / f"call-it-on-{RELEASE_VERSION}-{key}-x86_64.{target.archive_suffix}"
+            arch = "universal" if key == "macos" else "x86_64"
+            archive = scratch / f"call-it-on-{RELEASE_VERSION}-{key}-{arch}.{target.archive_suffix}"
             members = package_members(executable, pack)
-            if key == "windows":
+            if target.archive_suffix == "zip":
                 write_zip(archive, members)
             else:
                 write_tar_gz(archive, members)

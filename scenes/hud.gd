@@ -19,6 +19,7 @@ const VIEW = Rect2(0, 0, 1280, 720)
 var heat := Heat.new()
 var overlay := ""
 var menu := true
+var clean_view := false
 var buttons := {}
 var focus_action := ""
 var hover_action := ""
@@ -29,7 +30,7 @@ var _shade: GradientTexture2D
 func _init() -> void:
 	var gradient := Gradient.new()
 	gradient.colors = PackedColorArray([Color("#051c2afa"), Color("#062433ba"), Color("#06243300")])
-	gradient.offsets = PackedFloat32Array([0.0, 0.37, 0.84])
+	gradient.offsets = PackedFloat32Array([0.0, 0.31, 0.69])
 	_shade = GradientTexture2D.new()
 	_shade.gradient = gradient
 	_shade.width = 512
@@ -37,6 +38,9 @@ func _init() -> void:
 
 func can_score() -> bool:
 	return not menu and overlay.is_empty() and heat.phase == "judge_score"
+
+func can_hide_hud() -> bool:
+	return not menu and overlay.is_empty() and heat.phase in ["riding", "judge_replay"]
 
 func primary_action() -> String:
 	if not overlay.is_empty():
@@ -104,6 +108,8 @@ func _audio_button() -> void:
 
 func _draw() -> void:
 	buttons.clear()
+	if clean_view and can_hide_hud():
+		return
 	if menu:
 		_menu_screen()
 	elif heat.phase == "results":
@@ -128,6 +134,7 @@ func _menu_screen() -> void:
 	_role_button("judge", 331, "JUDGE", "Score the rides", "2")
 	_btn("help", "How to play", Rect2(58, 627, 157, 43), false, 17)
 	_btn("quit", "Quit", Rect2(225, 627, 84, 43), false, 17)
+	_text("F11   Fullscreen", 336, 654, 17, PAPER)
 	_audio_button()
 
 func _role_button(id: String, x: float, heading: String, detail: String, shortcut: String) -> void:
@@ -166,6 +173,8 @@ func _top_bar() -> void:
 	_slab(Rect2(502, 28, 276, 54), STRIP)
 	_center("%s    %02d / 08" % [label, current + 1], 640, 61, 18)
 	_btn("pause", "Pause", Rect2(1039, 30, 103, 44), false, 17)
+	if can_hide_hud():
+		_btn("view", "Hide UI   V", Rect2(910, 30, 123, 44), false, 17)
 	_audio_button()
 
 func _heat_screen() -> void:
@@ -372,7 +381,7 @@ func _modal() -> void:
 	_text("JUDGE", 291, 402, 22, MINT)
 	_text("Watch each ride, then set a score from 0 to 10 and lock it.", 291, 437, 21)
 	_text("R replays. Space pauses playback. F toggles half speed.", 291, 469, 20, PAPER, REGULAR)
-	_text("Enter selects. Tab changes focus. M toggles sound.", 291, 502, 18, LIGHT, REGULAR)
+	_text("V hides or shows the ride controls. F11 toggles fullscreen. M toggles sound.", 291, 502, 18, LIGHT, REGULAR)
 	_btn("resume", "Back" if menu else "Resume", Rect2(287, 540, 197, 56), true)
 	if not menu:
 		_btn("restart", "Restart heat", Rect2(493, 540, 210, 56))

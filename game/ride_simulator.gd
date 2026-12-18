@@ -26,6 +26,9 @@ var _barrel_quality: float = 0.0
 var _trick_held: bool = false
 var _trick_landed: bool = false
 var _tucked: bool = false
+var _trim: float = 0.0
+var _compression: float = 0.0
+var _travel: float = 0.0
 
 func _init(profile: Dictionary, competitor: int) -> void:
 	wave = profile
@@ -52,6 +55,7 @@ func step(up: bool, down: bool, trick: bool, kick: bool) -> void:
 	var high: float = section["high"]
 	var type: String = section["type"]
 	var movement: float = float(up) - float(down)
+	_trim = lerpf(_trim, movement, 0.18)
 	height = clampf(height + movement * step_seconds * (config.climb_rate if movement > 0 else config.drop_rate), 0.0, 1.0)
 	if movement < 0:
 		speed += config.drop_power * step_seconds
@@ -69,6 +73,7 @@ func step(up: bool, down: bool, trick: bool, kick: bool) -> void:
 
 	_trick_held = trick
 	_update_gap_and_line(in_line, type)
+	_travel += (135.0 + speed * 1.05) * Config.STEP
 	if gap <= 0.0 or outside_for >= config.safe_line_grace:
 		_finish("Wipeout", "The lip caught you." if gap <= 0.0 else "You left the safe line.")
 		_capture()
@@ -159,6 +164,18 @@ func _add_event(move: String, label: String, success: bool, quality: float) -> v
 	events.append({"tick": ticks, "move": move, "label": label, "success": success, "quality": quality})
 
 func _capture() -> void:
+	# Record visual state on simulation ticks so replays don't depend on the
+	# rate at which the renderer happened to see input or section changes.
+	_compression = lerpf(_compression, float(_tucked), 0.26)
+	var hollow := 0.0
+	for part: Dictionary in wave["sections"]:
+		if part["type"] == "barrel":
+			var start: float = part["start"]
+			var end: float = part["end"]
+			hollow = smoothstep(start - 0.068, start + 0.047, progress)
+			if end < 1.0:
+				hollow *= 1.0 - smoothstep(end - 0.04, end + 0.065, progress)
+			break
 	var section: Dictionary = wave["sections"][section_index]
 	var type: String = section["type"]
 	var action: String = "Carve"
@@ -199,6 +216,11 @@ func _capture() -> void:
 		"trick": _last_trick if _cooldown > config.move_cooldown - 0.3 else "",
 		"turn_phase": clampf((config.move_cooldown - _cooldown) / 0.3, 0.0, 1.0),
 		"tucked": _tucked,
+		"trim": _trim,
+		"compression": _compression,
+		"travel": _travel,
+		"hollow": hollow,
+		"feet": wave["height"],
 	}
 	frames.append(frame)
 

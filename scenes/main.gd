@@ -15,8 +15,11 @@ var dragging_score := false
 var heat_seed := 101
 var block_until_release := false
 var playback_was_paused := false
+var quitting := false
 
 func _ready() -> void:
+	get_tree().auto_accept_quit = false
+	get_window().close_requested.connect(_request_quit)
 	for action in SURF_KEYS:
 		if InputMap.has_action(action):
 			continue
@@ -32,6 +35,17 @@ func _ready() -> void:
 	ocean.display({}, 0, true)
 	queue_redraw()
 
+func _request_quit() -> void:
+	if quitting:
+		return
+	quitting = true
+	set_process_input(false)
+	set_physics_process(false)
+	sound.stop_all()
+	# Allow the audio server to retire the active buffers before teardown.
+	await get_tree().create_timer(.12, true, false, true).timeout
+	get_tree().quit()
+
 func _physics_process(delta: float) -> void:
 	if not menu and overlay.is_empty():
 		var previous := heat.phase
@@ -41,12 +55,17 @@ func _physics_process(delta: float) -> void:
 				Input.is_action_pressed("maneuver") and not block_until_release,
 				Input.is_action_just_pressed("kick_out"))
 		if heat.phase != previous:
+			clean_view = false
 			if heat.phase == "ride_result" or heat.phase == "judge_score":
 				sound.play(true)
 			_reset_focus()
 	if not menu:
-		ocean.display(heat.frame, heat.rider, false)
+		_sync_ocean()
 	queue_redraw()
+
+func _sync_ocean() -> void:
+	var player := heat.role == "surfer" and heat.rider == 0
+	ocean.display(heat.frame, heat.rider, false, player and not clean_view)
 
 func _reset_focus() -> void:
 	buttons.clear()
@@ -58,14 +77,16 @@ func _reset_focus() -> void:
 
 func _new_heat(role: String) -> void:
 	menu = false
+	clean_view = false
 	overlay = ""
 	mark = 50
 	if role == "surfer":
 		heat_seed += 1
 	heat.start(role, heat_seed if role == "surfer" else 101)
-	ocean.display(heat.frame, heat.rider, false)
+	_sync_ocean()
 
 func _show_overlay(which: String) -> void:
+	clean_view = false
 	if not which.is_empty():
 		playback_was_paused = heat.paused
 	overlay = which
@@ -83,6 +104,13 @@ func activate(action: String) -> void:
 	if not overlay.is_empty() and not action in ["resume", "roles", "quit", "restart"]:
 		return
 	match action:
+		"view":
+			if not can_hide_hud():
+				return
+			clean_view = not clean_view
+			_reset_focus()
+			_sync_ocean()
+			return
 		"surfer", "judge":
 			if not menu:
 				return
@@ -121,9 +149,12 @@ func activate(action: String) -> void:
 			queue_redraw()
 			return
 		"quit":
-			get_tree().quit()
+			_request_quit()
+			return
 		_:
 			return
+	if not can_hide_hud():
+		clean_view = false
 	sound.play(action == "lock" or heat.phase == "results")
 	_reset_focus()
 
@@ -155,6 +186,8 @@ func _input(event: InputEvent) -> void:
 			return
 		if not press.pressed:
 			dragging_score = false
+		elif clean_view:
+			activate("view")
 		elif can_score() and TRACK.has_point(press.position):
 			dragging_score = true
 			_pick_score(press.position.x)
@@ -173,6 +206,13 @@ func _keyboard(event: InputEventKey) -> void:
 		queue_redraw()
 		return
 	if event.echo:
+		return
+	if code == KEY_F11:
+		var window := get_window()
+		window.mode = Window.MODE_WINDOWED if window.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
+		return
+	if code == KEY_V:
+		activate("view")
 		return
 	if code == KEY_M:
 		activate("sound")

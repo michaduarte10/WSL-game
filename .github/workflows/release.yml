@@ -4,11 +4,11 @@ on:
   pull_request:
   push:
     branches: [main]
-    tags: [v0.1.0]
+    tags: [v0.2.0]
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish when the selected revision matches the v0.1.0 tag
+        description: Publish when the selected revision matches the v0.2.0 tag
         type: boolean
         default: false
 
@@ -23,10 +23,13 @@ jobs:
         include:
           - platform: windows
             runner: windows-2022
-            asset: call-it-on-v0.1.0-windows-x86_64.zip
+            asset: call-it-on-v0.2.0-windows-x86_64.zip
           - platform: linux
             runner: ubuntu-24.04
-            asset: call-it-on-v0.1.0-linux-x86_64.tar.gz
+            asset: call-it-on-v0.2.0-linux-x86_64.tar.gz
+          - platform: macos
+            runner: macos-15
+            asset: call-it-on-v0.2.0-macos-universal.zip
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 18
     steps:
@@ -34,7 +37,15 @@ jobs:
 
       - name: Install pinned Godot
         id: godot
-        run: python build/ci_godot.py
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            echo "PYTHON=python3" >> "$GITHUB_ENV"
+            python3 build/ci_godot.py
+          else
+            echo "PYTHON=python" >> "$GITHUB_ENV"
+            python build/ci_godot.py
+          fi
 
       - name: Run headless tests
         shell: bash
@@ -52,7 +63,7 @@ jobs:
           TEMPLATES: ${{ steps.godot.outputs.templates }}
           PLATFORM: ${{ matrix.platform }}
         run: |
-          python build/package_release.py --godot "$GODOT" --templates "$TEMPLATES" \
+          "$PYTHON" build/package_release.py --godot "$GODOT" --templates "$TEMPLATES" \
             --platform "$PLATFORM" --output-dir dist --smoke
 
       - name: Upload validated archive
@@ -64,12 +75,12 @@ jobs:
           compression-level: 0
 
   release:
-    if: (github.event_name == 'push' && github.ref == 'refs/tags/v0.1.0') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    if: (github.event_name == 'push' && github.ref == 'refs/tags/v0.2.0') || (github.event_name == 'workflow_dispatch' && inputs.publish)
     needs: build
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    concurrency: call-it-on-v0.1.0-release
+    concurrency: call-it-on-v0.2.0-release
     steps:
       - name: Download validated archives
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -77,24 +88,26 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Publish v0.1.0
+      - name: Publish v0.2.0
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: v0.1.0
+          RELEASE_TAG: v0.2.0
         run: |
           tag_commit=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
           if [[ "$tag_commit" != "$GITHUB_SHA" ]]; then
             echo "Select the revision tagged $RELEASE_TAG before publishing."
             exit 1
           fi
-          windows=call-it-on-v0.1.0-windows-x86_64.zip
-          linux=call-it-on-v0.1.0-linux-x86_64.tar.gz
+          windows=call-it-on-v0.2.0-windows-x86_64.zip
+          linux=call-it-on-v0.2.0-linux-x86_64.tar.gz
+          macos=call-it-on-v0.2.0-macos-universal.zip
           if published_assets=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name'); then
             grep -Fxq "$windows" <<< "$published_assets"
             grep -Fxq "$linux" <<< "$published_assets"
+            grep -Fxq "$macos" <<< "$published_assets"
             exit 0
           fi
-          gh release create "$RELEASE_TAG" "dist/$windows" "dist/$linux" --verify-tag \
+          gh release create "$RELEASE_TAG" "dist/$windows" "dist/$linux" "dist/$macos" --verify-tag \
             --title "Call It On $RELEASE_TAG" \
-            --notes "Play a head-to-head surf heat as a surfer or judge. Download the Windows or Linux x86-64 archive and follow the included README."
+            --notes "New animated water, sunset lighting, detailed surfers and board reflections. Press V during a ride to hide the controls, or F11 for fullscreen. Download Windows x64, Linux x86-64 or macOS Universal. The Mac app is ad hoc signed and has not been notarized by Apple."

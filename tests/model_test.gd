@@ -70,6 +70,16 @@ func _test_controls() -> void:
 	var moves: Array[String] = _landed_moves(sim.events)
 	_check(moves.has("carve") and moves.has("barrel"), "the player can carve and carry speed into a barrel")
 	_check(sim.outcome == "Completed", "carve-to-barrel route exits the wave")
+	var seen_tuck := false
+	for index in range(1, sim.frames.size()):
+		var current := sim.frames[index]
+		var previous := sim.frames[index-1]
+		if current["compression"] > 0.9 and current["hollow"] > 0.9:
+			seen_tuck = true
+		if current["travel"] < previous["travel"] or absf(current["hollow"]-previous["hollow"]) > 0.06:
+			_check(false, "the current moves forward and the lip does not jump")
+			break
+	_check(seen_tuck, "the recording includes the rider crouching inside the barrel")
 	var steep := Simulator.new(Profiles.make(0, "face", 3.5, 72), 0)
 	while steep.outcome.is_empty():
 		var trick: bool = steep.frame["section"] == "steep" and steep.speed >= 55.0

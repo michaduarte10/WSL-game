@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import platform
+import subprocess
 from urllib.request import urlopen
 import zipfile
 
@@ -44,13 +45,19 @@ def main():
     elif host == "Linux":
         name = f"Godot_v{VERSION}_linux.x86_64"
         command = name
+    elif host == "Darwin":
+        name = f"Godot_v{VERSION}_macos.universal"
+        command = "Godot.app/Contents/MacOS/Godot"
     else:
         raise ValueError(f"Unsupported CI host {host}")
 
     editor_archive = download_checked(f"{name}.zip", folder, checksums)
     templates = download_checked(f"Godot_v{VERSION}_export_templates.tpz", folder, checksums)
-    with zipfile.ZipFile(editor_archive) as bundle:
-        bundle.extractall(folder)
+    if host == "Darwin":
+        subprocess.run(["ditto", "-x", "-k", editor_archive, folder], check=True)
+    else:
+        with zipfile.ZipFile(editor_archive) as bundle:
+            bundle.extractall(folder)
     editor = folder / command
     editor.chmod(0o755)
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:

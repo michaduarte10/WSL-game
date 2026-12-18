@@ -38,6 +38,10 @@ func _run() -> void:
 	_key(game, KEY_1)
 	_expect(game.heat.phase == "choose_wave" and not game.menu, "first surfer decision")
 	_key(game, KEY_T)
+	_key(game, KEY_V)
+	_expect(game.clean_view and not game.ocean.guides, "hide the HUD and surfing guides together")
+	_click(game, Vector2(640, 365))
+	_expect(not game.clean_view and game.ocean.guides, "click to restore the guides")
 	_key(game, KEY_ESCAPE)
 	_expect(game.heat.paused and game.overlay == "pause", "pause suspends ride")
 	_key(game, KEY_ESCAPE)
@@ -69,6 +73,9 @@ func _run() -> void:
 	else:
 		_key(game, KEY_2)
 	_expect(game.heat.role == "judge", "open judge mode")
+	_expect(not game.ocean.guides, "judging has an unobstructed view")
+	_key(game, KEY_V)
+	_expect(game.clean_view, "judge can hide all controls during playback")
 	_key(game, KEY_SPACE)
 	_expect(game.heat.paused, "replay pause")
 	_key(game, KEY_SPACE)
@@ -78,6 +85,7 @@ func _run() -> void:
 	for i in range(8):
 		game._physics_process(12.0)
 		_expect(game.can_score(), "judge can score after replay")
+		_expect(not game.clean_view, "score entry restores the HUD")
 		_click(game, game.TRACK.get_center())
 		_key(game, KEY_RIGHT)
 		_expect(game.mark == 51, "track and keyboard change the score by tenths")

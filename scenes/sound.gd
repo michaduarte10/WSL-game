@@ -25,13 +25,17 @@ func start_surf() -> void:
 	if enabled and DisplayServer.get_name() != "headless":
 		shore.play()
 
+func stop_all() -> void:
+	enabled = false
+	shore.stop()
+	effect.stop()
+
 func toggle() -> void:
 	enabled = not enabled
 	if enabled:
 		start_surf()
 	else:
-		shore.stop()
-		effect.stop()
+		stop_all()
 	var settings := ConfigFile.new()
 	settings.set_value("sound", "enabled", enabled)
 	settings.save(FILE)
